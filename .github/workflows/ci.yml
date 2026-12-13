@@ -17,8 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported (versions.tf) and current.
-        terraform: ["1.9.8", "1.17.3"]
+        # Oldest the module supports (versions.tf) and current. The examples
+        # use S3 native locking, which needs 1.11+, so only current runs them.
+        include:
+          - terraform: "1.9.8"
+            examples: false
+          - terraform: "1.17.3"
+            examples: true
     env:
       CHECKPOINT_DISABLE: "1"
     steps:
@@ -46,6 +51,7 @@ jobs:
         run: terraform test
 
       - name: Validate examples
+        if: matrix.examples
         run: |
           set -euo pipefail
           for dir in examples/*/; do

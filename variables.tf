@@ -136,7 +136,8 @@ variable "roles" {
       are allowed, but a subject must not be only wildcards or start with
       one. For GitHub Actions, prefer environment subjects such as
       "repo:my-org/infra:environment:production"; a GitHub subject with a
-      wildcard must name its owner literally ("repo:my-org/..."), unless the
+      wildcard must name its owner literally ("repo:my-org/..." or, in
+      GitHub's immutable format, "repo:my-org@<owner_id>/..."), unless the
       role pins repository_owner_id or repository_id in `conditions`.
     - audiences: override oidc_provider.audiences for this role.
     - conditions: extra trust-policy conditions on other claims, e.g.
@@ -198,8 +199,10 @@ variable "roles" {
     error_message = "A subject must not be only wildcards or start with one: that would let workflows of other projects on the CI/CD platform assume the role."
   }
 
-  # GitHub subjects start with the owner ("repo:<owner>/<repo>:..."), so a
-  # wildcard before the "/" (e.g. "repo:*", "repo:acme*/infra") matches
+  # GitHub subjects start with the owner: "repo:<owner>/<repo>:..." (classic)
+  # or "repo:<owner>@<owner_id>/<repo>@<repo_id>:..." (immutable, the default
+  # for repositories created or renamed after 2026-07-15). A wildcard before
+  # the "/" (e.g. "repo:*", "repo:acme*/infra", "repo:acme@*/infra") matches
   # repositories of any owner. Such subjects are refused unless the role pins
   # the owner or repository by immutable ID in `conditions`.
   validation {
@@ -207,10 +210,10 @@ variable "roles" {
       for r in values(var.roles) : anytrue([
         for c in r.conditions : c.test == "StringEquals" && contains(["repository_owner_id", "repository_id"], c.claim)
         ]) || alltrue([
-        for s in r.subjects : !can(regex("[*?]", s)) || can(regex("^repo:[A-Za-z0-9_.-]+/", s))
+        for s in r.subjects : !can(regex("[*?]", s)) || can(regex("^repo:[A-Za-z0-9_.-]+(@[0-9]+)?/", s))
       ])
     ])
-    error_message = "A GitHub subject with a wildcard must name its owner literally, as in \"repo:my-org/*\", or the role must have a StringEquals condition on repository_owner_id or repository_id."
+    error_message = "A GitHub subject with a wildcard must name its owner literally, as in \"repo:my-org/*\" or \"repo:my-org@123/*\", or the role must have a StringEquals condition on repository_owner_id or repository_id."
   }
 
   validation {

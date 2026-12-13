@@ -6,6 +6,14 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- GitHub subjects in the immutable format
+  (`repo:<owner>@<owner_id>/<repo>@<repo_id>:...`, the default for
+  repositories created or renamed after 2026-07-15) with a wildcard are no
+  longer refused by the owner check. The README explains both formats and
+  how to tell which one a repository uses.
+
 ### Added
 
 - S3 state bucket: versioning, SSE-S3 or SSE-KMS (existing or module-created

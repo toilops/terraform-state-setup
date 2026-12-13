@@ -30,6 +30,7 @@ configuration that calls the module keeps itself up to date from CI.
 - [Security notes](#security-notes)
 - [Inputs](#inputs)
 - [Outputs](#outputs)
+- [Releases](#releases)
 
 ## What it creates
 
@@ -48,7 +49,9 @@ configurations whose state uses `use_lockfile`; AWS provider 6.0 or later.
 
 ```hcl
 module "state" {
-  source = "git::https://github.com/toilops/terraform-state-setup.git?ref=v0.1.0"
+  # A signed release tarball, pinned by checksum (see RELEASING.md for how to
+  # verify it). Or use git: "git::https://github.com/toilops/terraform-state-setup.git?ref=v0.1.0"
+  source = "https://github.com/toilops/terraform-state-setup/releases/download/v0.1.0/terraform-state-setup_0.1.0.tar.gz?checksum=sha256:<sha256>"
 
   bucket_name = "acme-terraform-state-111122223333"
 
@@ -318,6 +321,13 @@ Each entry in `roles`:
 | `role_arns`, `role_names` | Maps keyed like `roles`. |
 | `backend_config` | `{ bucket, region, encrypt, use_lockfile, kms_key_id }` for S3 backend blocks. |
 | `setup_read_policy_json`, `setup_admin_policy_json` | The `setup_access` policies, for roles created elsewhere. |
+
+## Releases
+
+Each release on the GitHub releases page has the module as a tarball, a
+`SHA256SUMS` file, and a cosign (Sigstore) signature of that file made by
+the release workflow. [RELEASING.md](RELEASING.md) covers cutting a release,
+verifying one, and pinning it by checksum.
 
 ## Development
 

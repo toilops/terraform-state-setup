@@ -45,3 +45,4 @@ terraform.rc
 
 # Modules don't pin providers; callers do.
 .terraform.lock.hcl
+dist/

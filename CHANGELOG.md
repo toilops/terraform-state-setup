@@ -20,3 +20,6 @@ All notable changes to this module are recorded here. The format follows
 - `backend_config` output for S3 backends using native locking
   (`use_lockfile`).
 - Plan-only tests and examples for GitHub Actions and GitLab CI.
+- Release process: tag-triggered GoReleaser builds a reproducible module
+  tarball and SHA256SUMS, signed keyless with cosign, plus build provenance
+  (see RELEASING.md).

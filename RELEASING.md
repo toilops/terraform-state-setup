@@ -58,6 +58,13 @@ The `release` environment (Settings → Environments → `release`):
 
 Recommended alongside it:
 
+- **Code owners:** `.github/CODEOWNERS` makes the maintainers owners of
+  `.github/` (workflows, Dependabot) and `.goreleaser.yaml`. In the `main`
+  branch ruleset, turn on *Require a pull request* with *Require review from
+  Code Owners*, so changes to what runs and what gets signed need an owner's
+  approval. GitHub doesn't let authors approve their own pull requests, so a
+  sole maintainer needs to be on the ruleset's bypass list.
+
 - A tag ruleset for `v*` that only maintainers can create, and that blocks
   updates and deletions, so a release tag can't be moved after the fact.
 - Immutable releases (Settings → General → Releases), so published assets

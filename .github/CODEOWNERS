@@ -1,0 +1,5 @@
+# Changes here need a code owner's review once the main branch ruleset has
+# "Require review from Code Owners" on. They decide what CI runs with which
+# permissions, and what gets built and signed on release.
+/.github/            @BondAnthony
+/.goreleaser.yaml    @BondAnthony

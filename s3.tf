@@ -161,6 +161,36 @@ data "aws_iam_policy_document" "bucket" {
       }
     }
   }
+
+  # ...and uploads that name a KMS key other than the state key. Uploads
+  # that name none use the bucket default, which is the state key. Name the
+  # key by ARN in the backend (kms_key_id), as backend_config does.
+  dynamic "statement" {
+    for_each = local.use_kms ? [1] : []
+    content {
+      sid       = "DenyOtherKmsKeys"
+      effect    = "Deny"
+      actions   = ["s3:PutObject"]
+      resources = ["${local.bucket_arn}/*"]
+
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+
+      condition {
+        test     = "Null"
+        variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+        values   = ["false"]
+      }
+
+      condition {
+        test     = "StringNotEquals"
+        variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+        values   = [local.kms_key_arn]
+      }
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "state" {

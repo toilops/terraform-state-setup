@@ -73,12 +73,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Same pinned, checksum-verified binary as the release job (no action),
+      # so a bad pin fails here before it fails a tag.
+      - name: Install GoReleaser
+        env:
+          GORELEASER_VERSION: "2.20.6"
+          GORELEASER_SHA256: "73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo goreleaser.tar.gz "https://github.com/goreleaser/goreleaser/releases/download/v${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz"
+          echo "${GORELEASER_SHA256}  goreleaser.tar.gz" | sha256sum -c -
+          tar -xzf goreleaser.tar.gz -C "$bin" goreleaser
+          echo "$bin" >> "$GITHUB_PATH"
+
       - name: GoReleaser snapshot
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: "v2.20.6"
-          args: release --snapshot --clean --skip=sign
+        run: goreleaser release --snapshot --clean --skip=sign
 
       - name: Show archive contents
         run: tar tzvf dist/*.tar.gz

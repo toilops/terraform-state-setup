@@ -133,17 +133,25 @@ variable "roles" {
     IAM roles that CI/CD jobs assume with OIDC, keyed by role name.
 
     - subjects: values the token's `sub` claim must match. Wildcards (* and ?)
-      are allowed but a subject must not be only wildcards. For GitHub
-      Actions, prefer environment subjects such as
-      "repo:my-org/infra:environment:production".
+      are allowed, but a subject must not be only wildcards or start with
+      one. For GitHub Actions, prefer environment subjects such as
+      "repo:my-org/infra:environment:production"; a GitHub subject with a
+      wildcard must name its owner literally ("repo:my-org/..."), unless the
+      role pins repository_owner_id or repository_id in `conditions`.
     - audiences: override oidc_provider.audiences for this role.
     - conditions: extra trust-policy conditions on other claims, e.g.
       { test = "StringEquals", claim = "repository_owner_id", values = ["123"] }.
     - state_access: "none", "read" (plan: read state, take the lock) or
       "write" (apply: also write state).
     - state_keys: state object keys the role may use, e.g.
-      ["network/terraform.tfstate"] or ["network/*"]. Lock files
+      ["network/terraform.tfstate"] or ["network/*"]. Required unless
+      state_access is "none"; there is no default, because state files hold
+      secrets. ["*"] grants every state in the bucket. Lock files
       ("<key>.tflock") are included automatically.
+    - state_lock: whether a "read" role may write and delete lock files
+      (default true, since `terraform plan` locks). A role that can delete
+      lock files can also delete the lock an apply is holding. Set false
+      for plan roles that run with `-lock=false`. "write" roles always lock.
     - setup_access: "none", "read" or "admin". Lets the role plan ("read") or
       apply ("admin") the configuration that calls this module, so the bucket,
       OIDC provider and roles can be managed from CI after bootstrap.
@@ -163,7 +171,8 @@ variable "roles" {
       values = list(string)
     })), [])
     state_access         = optional(string, "read")
-    state_keys           = optional(list(string), ["*"])
+    state_keys           = optional(list(string))
+    state_lock           = optional(bool, true)
     setup_access         = optional(string, "none")
     managed_policy_arns  = optional(list(string), [])
     inline_policies      = optional(map(string), {})
@@ -184,9 +193,24 @@ variable "roles" {
 
   validation {
     condition = alltrue(flatten([
-      for r in values(var.roles) : [for s in r.subjects : !can(regex("^[*?:/]*$", s))]
+      for r in values(var.roles) : [for s in r.subjects : !can(regex("^[*?:/]*$", s)) && !can(regex("^[*?]", s))]
     ]))
-    error_message = "A subject must not be only wildcards: that would let any workflow on the CI/CD platform assume the role."
+    error_message = "A subject must not be only wildcards or start with one: that would let workflows of other projects on the CI/CD platform assume the role."
+  }
+
+  # GitHub subjects start with the owner ("repo:<owner>/<repo>:..."), so a
+  # wildcard before the "/" (e.g. "repo:*", "repo:acme*/infra") matches
+  # repositories of any owner. Such subjects are refused unless the role pins
+  # the owner or repository by immutable ID in `conditions`.
+  validation {
+    condition = !startswith(trimprefix(try(var.oidc_provider.url, ""), "https://"), "token.actions.githubusercontent.com") || alltrue([
+      for r in values(var.roles) : anytrue([
+        for c in r.conditions : c.test == "StringEquals" && contains(["repository_owner_id", "repository_id"], c.claim)
+        ]) || alltrue([
+        for s in r.subjects : !can(regex("[*?]", s)) || can(regex("^repo:[A-Za-z0-9_.-]+/", s))
+      ])
+    ])
+    error_message = "A GitHub subject with a wildcard must name its owner literally, as in \"repo:my-org/*\", or the role must have a StringEquals condition on repository_owner_id or repository_id."
   }
 
   validation {
@@ -200,8 +224,17 @@ variable "roles" {
   }
 
   validation {
-    condition     = alltrue([for r in values(var.roles) : length(r.state_keys) > 0 && alltrue([for k in r.state_keys : !startswith(k, "/")])])
-    error_message = "state_keys must not be empty, and keys must not start with '/'."
+    condition = alltrue([
+      for r in values(var.roles) : r.state_access == "none" || (
+        r.state_keys != null && try(length(r.state_keys) > 0 && alltrue([for k in r.state_keys : !startswith(k, "/")]), false)
+      )
+    ])
+    error_message = "Roles with state_access \"read\" or \"write\" need state_keys (e.g. [\"network/terraform.tfstate\"]); keys must not start with '/'."
+  }
+
+  validation {
+    condition     = alltrue([for r in values(var.roles) : r.state_lock || r.state_access == "read"])
+    error_message = "state_lock = false only applies to state_access = \"read\": \"write\" roles always take the lock."
   }
 
   validation {

@@ -173,7 +173,7 @@ run "kms_key" {
   variables {
     create_kms_key = true
     roles = {
-      ci = { subjects = ["project_path:acme/infra:ref_type:branch:ref:main"] }
+      ci = { subjects = ["project_path:acme/infra:ref_type:branch:ref:main"], state_keys = ["infra/terraform.tfstate"] }
     }
     oidc_provider = {
       url       = "https://gitlab.com"
@@ -192,13 +192,47 @@ run "kms_key" {
   }
 
   assert {
+    condition     = jsondecode(aws_iam_role.this["ci"].assume_role_policy).Statement[0].Condition.StringEquals["gitlab.com:aud"] == "https://gitlab.com"
+    error_message = "Pluggable provider: the issuer host should prefix the claims."
+  }
+}
+
+# A created key's ARN is unknown at plan, and so is every policy naming it, so
+# the policies are checked with an existing key.
+run "existing_kms_key" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-2:111122223333:key/00000000-0000-0000-0000-000000000000"
+    roles = {
+      ci = { subjects = ["repo:acme/infra:environment:plan"], state_keys = ["infra/terraform.tfstate"] }
+    }
+  }
+
+  assert {
     condition     = contains([for s in jsondecode(aws_s3_bucket_policy.state.policy).Statement : s.Sid], "DenyNonKmsEncryption")
     error_message = "Bucket policy should refuse non-KMS uploads."
   }
 
   assert {
-    condition     = jsondecode(aws_iam_role.this["ci"].assume_role_policy).Statement[0].Condition.StringEquals["gitlab.com:aud"] == "https://gitlab.com"
-    error_message = "Pluggable provider: the issuer host should prefix the claims."
+    condition = one([
+      for s in jsondecode(aws_s3_bucket_policy.state.policy).Statement : s if s.Sid == "DenyOtherKmsKeys"
+    ]).Condition.StringNotEquals["s3:x-amz-server-side-encryption-aws-kms-key-id"] == "arn:aws:kms:us-east-2:111122223333:key/00000000-0000-0000-0000-000000000000"
+    error_message = "Bucket policy should refuse uploads that name another KMS key."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.state["ci"].policy).Statement : s if s.Sid == "StateKey"
+    ]).Condition.StringEquals["kms:ViaService"] == "s3.us-east-2.amazonaws.com"
+    error_message = "KMS use should be limited to S3."
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.state["ci"].policy).Statement : s if s.Sid == "StateKey"
+    ]).Condition.StringLike["kms:EncryptionContext:aws:s3:arn"] == ["arn:aws:s3:::example-terraform-state", "arn:aws:s3:::example-terraform-state/*"]
+    error_message = "KMS use should be limited to this bucket."
   }
 }
 
@@ -211,7 +245,7 @@ run "existing_oidc_provider" {
       create = false
     }
     roles = {
-      ci = { subjects = ["project_path:acme/infra:*"] }
+      ci = { subjects = ["project_path:acme/infra:*"], state_keys = ["infra/*"] }
     }
   }
 
@@ -244,7 +278,7 @@ run "rejects_wildcard_only_subject" {
 
   variables {
     roles = {
-      bad = { subjects = ["*"] }
+      bad = { subjects = ["*"], state_access = "none" }
     }
   }
 
@@ -257,7 +291,7 @@ run "rejects_roles_without_oidc" {
   variables {
     oidc_provider = null
     roles = {
-      ci = { subjects = ["repo:acme/infra:environment:plan"] }
+      ci = { subjects = ["repo:acme/infra:environment:plan"], state_keys = ["infra/terraform.tfstate"] }
     }
   }
 
@@ -269,7 +303,7 @@ run "rejects_unknown_state_access" {
 
   variables {
     roles = {
-      ci = { subjects = ["repo:acme/infra:environment:plan"], state_access = "admin" }
+      ci = { subjects = ["repo:acme/infra:environment:plan"], state_access = "admin", state_keys = ["infra/terraform.tfstate"] }
     }
   }
 
@@ -284,4 +318,111 @@ run "rejects_bad_bucket_name" {
   }
 
   expect_failures = [var.bucket_name]
+}
+
+run "read_role_without_lock" {
+  command = plan
+
+  variables {
+    roles = {
+      plan = {
+        subjects   = ["repo:acme/infra:pull_request"]
+        state_keys = ["network/terraform.tfstate"]
+        state_lock = false
+      }
+    }
+  }
+
+  assert {
+    condition     = !contains([for s in jsondecode(aws_iam_role_policy.state["plan"].policy).Statement : s.Sid], "StateLock")
+    error_message = "state_lock = false should drop lock file access."
+  }
+}
+
+run "github_wildcard_owner_allowed_with_owner_id" {
+  command = plan
+
+  variables {
+    roles = {
+      org = {
+        subjects     = ["repo:*:environment:production"]
+        state_access = "none"
+        conditions   = [{ test = "StringEquals", claim = "repository_owner_id", values = ["42"] }]
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role.this) == 1
+    error_message = "A wildcard owner is fine when repository_owner_id is pinned."
+  }
+}
+
+run "rejects_github_wildcard_owner" {
+  command = plan
+
+  variables {
+    roles = {
+      bad = { subjects = ["repo:*"], state_access = "none" }
+    }
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "rejects_github_partial_owner_wildcard" {
+  command = plan
+
+  variables {
+    roles = {
+      bad = { subjects = ["repo:acme*/infra:environment:production"], state_access = "none" }
+    }
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "rejects_leading_wildcard_subject" {
+  command = plan
+
+  variables {
+    oidc_provider = {
+      url       = "https://gitlab.com"
+      audiences = ["https://gitlab.com"]
+    }
+    roles = {
+      bad = { subjects = ["*:ref_type:branch:ref:main"], state_access = "none" }
+    }
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "rejects_missing_state_keys" {
+  command = plan
+
+  variables {
+    roles = {
+      ci = { subjects = ["repo:acme/infra:environment:plan"] }
+    }
+  }
+
+  expect_failures = [var.roles]
+}
+
+run "rejects_state_lock_off_for_write" {
+  command = plan
+
+  variables {
+    roles = {
+      ci = {
+        subjects     = ["repo:acme/infra:environment:apply"]
+        state_access = "write"
+        state_keys   = ["network/terraform.tfstate"]
+        state_lock   = false
+      }
+    }
+  }
+
+  expect_failures = [var.roles]
 }

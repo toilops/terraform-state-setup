@@ -97,11 +97,15 @@ data "aws_iam_policy_document" "state" {
     resources = [for k in each.value.state_keys : "${local.bucket_arn}/${k}"]
   }
 
-  # plan takes the state lock too, so read-only roles need the lock file.
-  statement {
-    sid       = "StateLock"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = [for k in each.value.state_keys : "${local.bucket_arn}/${k}.tflock"]
+  # plan takes the state lock too, so read-only roles need the lock file,
+  # unless they opt out with state_lock = false (and plan with -lock=false).
+  dynamic "statement" {
+    for_each = each.value.state_access == "write" || each.value.state_lock ? [1] : []
+    content {
+      sid       = "StateLock"
+      actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+      resources = [for k in each.value.state_keys : "${local.bucket_arn}/${k}.tflock"]
+    }
   }
 
   dynamic "statement" {
@@ -114,12 +118,27 @@ data "aws_iam_policy_document" "state" {
   }
 
   # Writing the lock file encrypts it, so read-only roles need a data key too.
+  # Only through S3 and only for this bucket, so a shared key can't be used
+  # for anything else. With S3 Bucket Keys the encryption context is the
+  # bucket ARN; objects written before Bucket Keys carry their object ARN.
   dynamic "statement" {
     for_each = local.use_kms ? [1] : []
     content {
       sid       = "StateKey"
       actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
       resources = [local.kms_key_arn]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["s3.${local.region}.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringLike"
+        variable = "kms:EncryptionContext:aws:s3:arn"
+        values   = [local.bucket_arn, "${local.bucket_arn}/*"]
+      }
     }
   }
 }

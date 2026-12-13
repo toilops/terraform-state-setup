@@ -63,17 +63,31 @@ jobs:
           fetch-depth: 0   # GoReleaser needs the tags and history for the changelog
           persist-credentials: false
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: "v3.1.6"
+      # This job holds a write token and an OIDC token that Sigstore turns
+      # into a signing certificate, so it runs no third-party actions: the
+      # tools are downloaded from their GitHub releases and checked against
+      # SHA-256 values pinned here (see RELEASING.md, "Updating the tools").
+      - name: Install GoReleaser and cosign
+        env:
+          GORELEASER_VERSION: "2.20.6"
+          GORELEASER_SHA256: "73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02"
+          COSIGN_VERSION: "3.1.6"
+          COSIGN_SHA256: "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo goreleaser.tar.gz "https://github.com/goreleaser/goreleaser/releases/download/v${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz"
+          echo "${GORELEASER_SHA256}  goreleaser.tar.gz" | sha256sum -c -
+          tar -xzf goreleaser.tar.gz -C "$bin" goreleaser
+          curl -fsSLo "$bin/cosign" "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  $bin/cosign" | sha256sum -c -
+          chmod +x "$bin/cosign"
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: "v2.20.6"
-          args: release --clean
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

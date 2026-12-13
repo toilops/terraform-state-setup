@@ -182,6 +182,17 @@ Other GitHub subject forms work too, such as
 `repo:<owner>/<repo>:ref:refs/heads/main` or
 `repo:<owner>/<repo>:pull_request`. Add `conditions` on other claims
 (`repository_owner_id`, `job_workflow_ref`, ...) to tighten them further.
+AWS STS only evaluates the claims it
+[lists for GitHub](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html)
+(`repository_owner_id`, `repository_id`, `environment`, `ref`,
+`job_workflow_ref`, `actor_id`, ...); a condition on any other claim never
+matches, so the role can't be assumed at all.
+
+A GitHub subject with a wildcard must name its owner literally
+(`repo:acme/*`, not `repo:*` or `repo:acme*/infra`), because a wildcard in
+the owner matches repositories anyone can create. The module refuses such
+subjects unless the role also has a `StringEquals` condition on
+`repository_owner_id` or `repository_id`.
 
 ## Other OIDC providers
 
@@ -260,19 +271,35 @@ by hand can be imported the same way
 ## Security notes
 
 - **Subjects are the security boundary.** A role trusts whatever its
-  subjects match. The module refuses subjects that are only wildcards, but
+  subjects match. The module refuses subjects that are only wildcards or
+  start with one, and GitHub subjects with a wildcard in the owner, but
   `repo:acme/*` still lets every repository in `acme` in. Prefer
-  environment subjects with protection rules.
+  environment subjects with protection rules, and pin
+  `repository_owner_id` so a renamed or deleted organization's name can't
+  be reused against you.
 - **`setup_access = "admin"` is administrator-equivalent.** It can edit any
   role under `iam_path`, including its own, so whoever can run a job with it
   can grant themselves any permission. Only give it to a job that needs a
-  reviewer's approval and can only run from your default branch. It can't
-  delete the bucket or read state.
+  reviewer's approval and can only run from your default branch. Its policy
+  has no `s3:DeleteBucket` and no object access, but that is not a boundary:
+  it can rewrite the bucket policy to grant itself object access, or set a
+  lifecycle rule that expires every state version.
 - **Read roles take the lock.** `terraform plan` locks state, so read roles
   can write and delete `<key>.tflock` objects, but never the state itself.
+  Deleting is unconditional, so a plan job could also remove the lock an
+  apply is holding and let two runs write state at once. If plan jobs are
+  less protected than apply jobs (for example, any branch can run them), set
+  `state_lock = false` on their roles and run `terraform plan -lock=false`.
 - **State files contain secrets** (anything a provider returns). Keep
-  `state_keys` as narrow as the job needs; `["*"]` (the default) grants every
-  state in the bucket.
+  `state_keys` as narrow as the job needs. There is no default, so every
+  role with state access names its keys; `["*"]` grants every state in the
+  bucket.
+- **KMS use is scoped to the bucket.** With SSE-KMS, roles may use the key
+  only through S3 and only for this bucket (`kms:ViaService` and the
+  `aws:s3:arn` encryption context), so a shared `kms_key_arn` doesn't open
+  anything else encrypted under it. The bucket policy also refuses uploads
+  that name a different KMS key; give the backend the key by ARN, as
+  `backend_config` does.
 - **The bucket can't be destroyed by Terraform** (`prevent_destroy`). To
   remove it, take it out of the module's state or edit the module, then empty
   every object version.
@@ -299,12 +326,13 @@ Each entry in `roles`:
 
 | Field | Default | Description |
 |---|---|---|
-| `subjects` | (required) | `sub` claim values; `*` and `?` wildcards allowed. |
+| `subjects` | (required) | `sub` claim values; `*` and `?` wildcards allowed, not leading. |
 | `description` | generated | Role description. |
 | `audiences` | provider's | Override accepted `aud` values. |
 | `conditions` | `[]` | Extra `{ test, claim, values }` conditions on token claims. |
 | `state_access` | `"read"` | `"none"`, `"read"` or `"write"`. |
-| `state_keys` | `["*"]` | State object keys or patterns the role may use. |
+| `state_keys` | (required unless `state_access = "none"`) | State object keys or patterns the role may use. |
+| `state_lock` | `true` | `false` stops a `read` role from writing lock files (plan with `-lock=false`). |
 | `setup_access` | `"none"` | `"none"`, `"read"` or `"admin"`: manage the setup itself. |
 | `managed_policy_arns` | `[]` | Managed policies to attach. |
 | `inline_policies` | `{}` | Map of name to JSON policy document. |

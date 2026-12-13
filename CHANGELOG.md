@@ -22,4 +22,12 @@ All notable changes to this module are recorded here. The format follows
 - Plan-only tests and examples for GitHub Actions and GitLab CI.
 - Release process: tag-triggered GoReleaser builds a reproducible module
   tarball and SHA256SUMS, signed keyless with cosign, plus build provenance
-  (see RELEASING.md).
+  (see RELEASING.md). The signing job runs no third-party actions: GoReleaser
+  and cosign are downloaded and checked against pinned SHA-256 values.
+- `state_keys` is required for roles with state access (no `["*"]` default).
+- Subject checks: no leading wildcards, and GitHub subjects with a wildcard
+  must name the owner literally unless the role pins `repository_owner_id`
+  or `repository_id`.
+- `state_lock` per role, to keep plan roles away from lock files.
+- With SSE-KMS: role key use limited to S3 and this bucket, and uploads
+  naming another KMS key refused.

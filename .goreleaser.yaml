@@ -55,6 +55,9 @@ signs:
 changelog:
   use: github
   sort: asc
+  # The GitHub API returns full hashes (64 characters in this SHA-256
+  # repository); keep the first 12.
+  abbrev: 12
   filters:
     exclude:
       - "^ci:"

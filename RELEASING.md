@@ -48,6 +48,10 @@ bump after `1.0`.
 
 ### Repository settings
 
+Set these up **before the first tag**. If the `release` environment doesn't
+exist when a release runs, GitHub creates it with no protection rules and
+the job runs without waiting for anyone.
+
 The `release` environment (Settings → Environments → `release`):
 
 - **Required reviewers:** the maintainers who may approve releases, with
@@ -56,7 +60,16 @@ The `release` environment (Settings → Environments → `release`):
   tag rule `v*` and no branch rules, so only release tags can enter it.
 - **Allow administrators to bypass:** off.
 
-Recommended alongside it:
+Required alongside it:
+
+- **A tag ruleset for `v*`** that only maintainers can create, and that
+  blocks updates and deletions, so a release tag can't be moved after the
+  fact. This is the control the signature really rests on: the
+  `environment:` line lives in the `release.yml` of the tagged commit, so
+  anyone who can push a `v*` tag could tag a commit without it, and the
+  signature would still verify as `release.yml@refs/tags/<tag>`.
+
+Also recommended:
 
 - **Code owners:** `.github/CODEOWNERS` makes the maintainers owners of
   `.github/` (workflows, Dependabot) and `.goreleaser.yaml`. In the `main`
@@ -64,11 +77,22 @@ Recommended alongside it:
   Code Owners*, so changes to what runs and what gets signed need an owner's
   approval. GitHub doesn't let authors approve their own pull requests, so a
   sole maintainer needs to be on the ruleset's bypass list.
-
-- A tag ruleset for `v*` that only maintainers can create, and that blocks
-  updates and deletions, so a release tag can't be moved after the fact.
-- Immutable releases (Settings → General → Releases), so published assets
+- **Immutable releases** (Settings → General → Releases), so published assets
   can't be replaced.
+
+## Updating the tools
+
+The release job holds a write token and the OIDC token that signs, so it
+runs no third-party actions. GoReleaser and cosign are downloaded from their
+GitHub releases and checked against SHA-256 values pinned in
+`.github/workflows/release.yml` (GoReleaser also in `ci.yml`). Dependabot
+doesn't update these. To bump one:
+
+1. Take the new version's checksum from its release's checksums file
+   (`checksums.txt` for GoReleaser, `cosign_checksums.txt` for cosign), and
+   check it against the release asset's SHA-256 digest on GitHub.
+2. Change the version and `*_SHA256` values in the workflows in one pull
+   request. CI's `release config` job exercises the GoReleaser pin.
 
 ## Verifying a release
 

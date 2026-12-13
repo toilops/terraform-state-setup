@@ -1,0 +1,88 @@
+name: Release
+
+# Pushing a tag like v0.1.0 tests the module, then GoReleaser builds the
+# module tarball, writes a SHA256SUMS file, signs that file keyless with
+# cosign (a Sigstore certificate for this workflow's GitHub OIDC identity,
+# logged in the public Rekor transparency log), and publishes all of it as a
+# GitHub release. See RELEASING.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: "test"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CHECKPOINT_DISABLE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Format, validate, test
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+
+  release:
+    name: "release"
+    needs: test
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment approve each release before the
+    # job, its OIDC token and its write token exist. The environment only
+    # accepts v* tags. The signing identity cosign records is still
+    # .../release.yml@refs/tags/<tag>, so verification is unchanged.
+    environment: release
+    permissions:
+      contents: write      # create the release and upload assets
+      id-token: write      # OIDC token for cosign keyless signing (and attestations)
+      attestations: write  # build provenance (public repositories only)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # GoReleaser needs the tags and history for the changelog
+          persist-credentials: false
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "v2.20.6"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # SLSA build provenance for the tarball, verifiable with
+      # `gh attestation verify`. GitHub only offers attestations on private
+      # repositories with Enterprise Cloud, so this runs once the repository is
+      # public; the cosign signature above covers private releases.
+      - name: Attest build provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/*.tar.gz"

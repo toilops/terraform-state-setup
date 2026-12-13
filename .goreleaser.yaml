@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Releases this module as a tarball on the GitHub release page. There is no
+# Go code: the build is skipped and a "meta" archive bundles the module files.
+# The checksum file is signed keyless with cosign (Sigstore, using the release
+# workflow's GitHub OIDC identity), and the workflow adds a SLSA build
+# provenance attestation for the tarball. See RELEASING.md.
+version: 2
+
+project_name: terraform-state-setup
+
+builds:
+  - skip: true
+
+archives:
+  - id: module
+    meta: true
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}"
+    # Module files at the archive root, so Terraform can use the extracted
+    # directory as the module.
+    wrap_in_directory: false
+    files:
+      - src: "*.tf"
+        info: &info
+          # Reproducible archive: fixed owner, mode and timestamp.
+          owner: root
+          group: root
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *info
+      - src: CHANGELOG.md
+        info: *info
+      - src: LICENSE
+        info: *info
+      - src: examples/**/*.tf
+        info: *info
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
+  algorithm: sha256
+
+signs:
+  - id: cosign
+    artifacts: checksum
+    cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^ci:"
+      - "^docs:"
+      - "^test:"
+
+release:
+  prerelease: auto
+  footer: |
+    ## Use it
+
+    ```hcl
+    module "state" {
+      source = "https://github.com/toilops/terraform-state-setup/releases/download/{{ .Tag }}/{{ .ProjectName }}_{{ .Version }}.tar.gz"
+      # ...
+    }
+    ```
+
+    Verify the download first: see RELEASING.md, "Verifying a release".

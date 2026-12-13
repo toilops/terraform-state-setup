@@ -1,0 +1,84 @@
+name: CI
+
+# fmt, validate and the plan-only tests in tests/. No cloud credentials: the
+# tests override the caller identity and never call AWS.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: "terraform ${{ matrix.terraform }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest the module supports (versions.tf) and current. The examples
+        # use S3 native locking, which needs 1.11+, so only current runs them.
+        include:
+          - terraform: "1.9.8"
+            examples: false
+          - terraform: "1.17.3"
+            examples: true
+    env:
+      CHECKPOINT_DISABLE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.terraform }}
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: terraform init -backend=false -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Test
+        run: terraform test
+
+      - name: Validate examples
+        if: matrix.examples
+        run: |
+          set -euo pipefail
+          for dir in examples/*/; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+  # Catch .goreleaser.yaml mistakes before a tag does. Builds the tarball and
+  # checksums without signing or publishing.
+  release-config:
+    name: "release config"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: GoReleaser snapshot
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "v2.20.6"
+          args: release --snapshot --clean --skip=sign
+
+      - name: Show archive contents
+        run: tar tzvf dist/*.tar.gz

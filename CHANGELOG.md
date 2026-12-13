@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this module are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- S3 state bucket: versioning, SSE-S3 or SSE-KMS (existing or module-created
+  key), full public access block, ACLs disabled, TLS 1.2+ only, expiry of old
+  state versions, optional access logging, `prevent_destroy`.
+- Pluggable OIDC identity provider (GitHub Actions by default; GitLab, HCP
+  Terraform or any other issuer), created or reused.
+- IAM roles for CI/CD with audience and subject checks, per-key state access
+  (`read` for plan, `write` for apply, lock files included), and
+  `setup_access` policies so the configuration that calls the module can
+  manage itself from CI.
+- `backend_config` output for S3 backends using native locking
+  (`use_lockfile`).
+- Plan-only tests and examples for GitHub Actions and GitLab CI.
+- Release process: tag-triggered GoReleaser builds a reproducible module
+  tarball and SHA256SUMS, signed keyless with cosign, plus build provenance
+  (see RELEASING.md).

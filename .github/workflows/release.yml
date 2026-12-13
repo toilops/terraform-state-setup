@@ -47,6 +47,11 @@ jobs:
     name: "release"
     needs: test
     runs-on: ubuntu-latest
+    # Required reviewers on this environment approve each release before the
+    # job, its OIDC token and its write token exist. The environment only
+    # accepts v* tags. The signing identity cosign records is still
+    # .../release.yml@refs/tags/<tag>, so verification is unchanged.
+    environment: release
     permissions:
       contents: write      # create the release and upload assets
       id-token: write      # OIDC token for cosign keyless signing (and attestations)

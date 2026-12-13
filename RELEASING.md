@@ -4,7 +4,8 @@ Releases are cut by pushing a version tag. `.github/workflows/release.yml`
 then:
 
 1. runs `terraform fmt`, `validate` and `test`;
-2. runs [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`), which
+2. waits for a reviewer to approve the `release` environment;
+3. runs [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`), which
    - packs the module (`*.tf`, `examples/`, README, CHANGELOG, LICENSE) into
      `terraform-state-setup_<version>.tar.gz`, files at the archive root, with
      fixed owners, modes and timestamps so the same commit always gives the
@@ -16,7 +17,7 @@ then:
      transparency log. The bundle is
      `terraform-state-setup_<version>_SHA256SUMS.sigstore.json`;
    - publishes the GitHub release with all three files and a changelog;
-3. adds a SLSA build provenance attestation for the tarball (public
+4. adds a SLSA build provenance attestation for the tarball (public
    repositories only; GitHub needs Enterprise Cloud for attestations on
    private ones).
 
@@ -35,14 +36,27 @@ No signing keys are stored anywhere: the signature proves the file came from
    git push origin v0.1.0
    ```
 
-3. Watch the Release workflow. Tags with a pre-release suffix
+3. Approve the run: the release job waits on the `release` environment.
+   Check that the tag and commit are the ones you meant, then *Review
+   deployments → Approve*. Nothing is built, signed or published before that.
+4. Watch the Release workflow. Tags with a pre-release suffix
    (`v0.2.0-rc.1`) become GitHub pre-releases.
 
 Versions follow semver: a change to a variable, output or default that can
 change a caller's plan is a minor bump while the module is `0.x`, and a major
 bump after `1.0`.
 
-### Recommended repository settings
+### Repository settings
+
+The `release` environment (Settings → Environments → `release`):
+
+- **Required reviewers:** the maintainers who may approve releases, with
+  *Prevent self-review* off if you are the only one.
+- **Deployment branches and tags:** *Selected branches and tags*, with one
+  tag rule `v*` and no branch rules, so only release tags can enter it.
+- **Allow administrators to bypass:** off.
+
+Recommended alongside it:
 
 - A tag ruleset for `v*` that only maintainers can create, and that blocks
   updates and deletions, so a release tag can't be moved after the fact.

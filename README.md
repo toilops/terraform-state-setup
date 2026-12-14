@@ -143,7 +143,9 @@ state moves into S3 right after.
 ### GitHub Actions
 
 Use [environments](https://docs.github.com/actions/deployment/targeting-different-environments)
-and environment subjects (`repo:<owner>/<repo>:environment:<name>`). A
+and environment subjects (`repo:<owner>/<repo>:environment:<name>`, or
+`repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<name>` in the
+immutable format, see below). A
 subject can only be produced by a job that runs in that environment, so
 environment protection rules (required reviewers, allowed branches) also
 protect the role. A typical split:
@@ -178,6 +180,24 @@ jobs:
 Pin every action to a full commit SHA, and put credentials last: anything
 that runs in the same job before Terraform could otherwise tamper with it.
 
+#### Which subject format your repository uses
+
+GitHub has two formats for the `sub` claim, and a subject in the wrong one
+never matches: `configure-aws-credentials` fails with `Not authorized to
+perform sts:AssumeRoleWithWebIdentity`.
+
+| Format | `sub` | Used by |
+|---|---|---|
+| Classic | `repo:acme/infra:environment:prod` | repositories created before 2026-07-15 that haven't opted in |
+| Immutable | `repo:acme@1234567/infra@890123456:environment:prod` | repositories created, renamed or transferred after 2026-07-15, and any repository or organization that [opted in](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens) |
+
+The immutable format appends the owner's and the repository's numeric IDs
+(`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`), so a renamed or
+re-created owner or repository can't match. Check which one a repository
+gets by printing the token's `sub` in a workflow, or with GitHub's preview
+endpoint for the OIDC subject. If you opt a repository in later, update the
+subjects first: the classic ones stop matching at once.
+
 Other GitHub subject forms work too, such as
 `repo:<owner>/<repo>:ref:refs/heads/main` or
 `repo:<owner>/<repo>:pull_request`. Add `conditions` on other claims
@@ -189,7 +209,8 @@ AWS STS only evaluates the claims it
 matches, so the role can't be assumed at all.
 
 A GitHub subject with a wildcard must name its owner literally
-(`repo:acme/*`, not `repo:*` or `repo:acme*/infra`), because a wildcard in
+(`repo:acme/*` or `repo:acme@1234567/*`, not `repo:*`, `repo:acme*/infra` or
+`repo:acme@*/infra`), because a wildcard in
 the owner matches repositories anyone can create. The module refuses such
 subjects unless the role also has a `StringEquals` condition on
 `repository_owner_id` or `repository_id`.

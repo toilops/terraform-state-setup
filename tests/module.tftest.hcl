@@ -426,3 +426,40 @@ run "rejects_state_lock_off_for_write" {
 
   expect_failures = [var.roles]
 }
+
+run "accepts_immutable_github_subjects" {
+  command = plan
+
+  variables {
+    roles = {
+      exact = {
+        subjects   = ["repo:acme@42/infra@99:environment:plan"]
+        state_keys = ["infra/terraform.tfstate"]
+      }
+      wildcard = {
+        subjects   = ["repo:acme@42/*"]
+        state_keys = ["infra/terraform.tfstate"]
+      }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.this["exact"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:acme@42/infra@99:environment:plan"
+    error_message = "Immutable subjects should be trusted as written."
+  }
+}
+
+run "rejects_wildcard_owner_id" {
+  command = plan
+
+  variables {
+    roles = {
+      bad = {
+        subjects   = ["repo:acme@*/infra"]
+        state_keys = ["infra/terraform.tfstate"]
+      }
+    }
+  }
+
+  expect_failures = [var.roles]
+}
